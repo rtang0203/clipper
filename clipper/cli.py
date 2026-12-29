@@ -50,7 +50,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  clip https://youtu.be/dQw4w9WgXcQ 0:42-0:55\n"
             "  clip https://youtu.be/dQw4w9WgXcQ 0:10-0:18 1:05+7\n"
             "  clip https://www.instagram.com/reel/... --cookies chrome\n"
-            "  clip ./recording.mov 0:05-0:12 -o ./broll --name intro"
+            "  clip ./recording.mov 0:05-0:12 -o ./broll --name intro\n"
+            '  clip find "high fashion runway"   (find footage on YouTube; see clip find --help)'
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -106,10 +107,9 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def parse_args(argv: Sequence[str] | None = None) -> ClipRequest:
+def parse_args(argv: Sequence[str]) -> ClipRequest:
     parser = build_parser()
-    args = sys.argv[1:] if argv is None else argv
-    ns = parser.parse_args([f"0{arg}" if _LEADING_DASH_RANGE_RE.fullmatch(arg) else arg for arg in args])
+    ns = parser.parse_args([f"0{arg}" if _LEADING_DASH_RANGE_RE.fullmatch(arg) else arg for arg in argv])
 
     if ns.fps is not None and ns.fps <= 0:
         parser.error("--fps must be a positive number.")
@@ -191,7 +191,7 @@ def _output_extension(src: Path, *, raw: bool, audio_only: bool) -> str:
     return ".mp4"
 
 
-def _format_clip_summary(path: Path) -> str:
+def format_clip_summary(path: Path) -> str:
     size_mb = path.stat().st_size / (1024 * 1024)
     try:
         info = probe_media(path)
@@ -282,8 +282,13 @@ def _run_remote(req: ClipRequest) -> list[Path]:
                         audio_only=req.audio_only,
                     )
                     local_range = None
-                except DownloadError:
+                except DownloadError as exc:
                     # Fall back to downloading the full video once and trimming locally.
+                    print(
+                        f"Could not download only that section ({exc}).\n"
+                        "Downloading the whole video instead, which can take several minutes.",
+                        file=sys.stderr,
+                    )
                     cached_full = download_video(
                         req.source,
                         tmp_dir,
@@ -331,7 +336,13 @@ def run(req: ClipRequest) -> list[Path]:
 
 
 def main(argv: Sequence[str] | None = None) -> int:
-    req = parse_args(argv)
+    args = sys.argv[1:] if argv is None else argv
+    if args and args[0] == "find":
+        from clipper import find  # find imports this module to save clips
+
+        return find.main(args[1:])
+
+    req = parse_args(args)
     try:
         saved = run(req)
     except (ValueError, OSError, DownloadError, MediaError) as exc:
@@ -339,5 +350,5 @@ def main(argv: Sequence[str] | None = None) -> int:
         return 1
 
     for path in saved:
-        print(_format_clip_summary(path))
+        print(format_clip_summary(path))
     return 0

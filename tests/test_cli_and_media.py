@@ -7,8 +7,8 @@ from pathlib import Path
 
 import pytest
 
-from clipper import cli
-from clipper.download import DownloadError, SourceMetadata, slugify
+from clipper import cli, download
+from clipper.download import DownloadError, SourceMetadata, download_video, slugify
 from clipper.media import probe_media, require_ffmpeg
 from clipper.timestamps import TimeRange
 
@@ -242,8 +242,41 @@ def test_cli_remote_short_video_downloads_once(
     assert len(list(out_dir.glob("short-reel_abc123_*.mp4"))) == 2
 
 
+@pytest.mark.parametrize(
+    ("errors", "expected_calls", "succeeds"),
+    [
+        (["ERROR: ffmpeg exited with code 8"], 2, True),
+        (["ERROR: unable to download video data: HTTP Error 403: Forbidden"] * 2, 3, True),
+        (["ERROR: ffmpeg exited with code 8"] * 3, 3, False),
+        (["ERROR: [youtube] abc: This video is unavailable"], 1, False),
+    ],
+)
+def test_download_retries_refused_requests(
+    errors: list[str], expected_calls: int, succeeds: bool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    calls = 0
+
+    def fake_run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        nonlocal calls
+        calls += 1
+        if calls <= len(errors):
+            return subprocess.CompletedProcess(cmd, 1, stdout="", stderr=errors[calls - 1])
+        target = tmp_path / "source.mp4"
+        target.write_bytes(b"video")
+        return subprocess.CompletedProcess(cmd, 0, stdout=f"{target}\n", stderr="")
+
+    monkeypatch.setattr(download.subprocess, "run", fake_run)
+
+    if succeeds:
+        assert download_video("https://example.com/v", tmp_path, time_range=TimeRange(1.0, 3.0)).is_file()
+    else:
+        with pytest.raises(DownloadError):
+            download_video("https://example.com/v", tmp_path, time_range=TimeRange(1.0, 3.0))
+    assert calls == expected_calls
+
+
 def test_cli_remote_long_video_falls_back_when_section_fails(
-    sample_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    sample_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     calls: list[TimeRange | None] = []
 
@@ -273,4 +306,5 @@ def test_cli_remote_long_video_falls_back_when_section_fails(
     code = cli.main(["https://example.com/watch?v=xyz789", "0:01-0:03", "-o", str(out_dir)])
     assert code == 0
     assert calls == [TimeRange(1.0, 3.0), None]
+    assert "Downloading the whole video instead" in capsys.readouterr().err
     assert len(list(out_dir.glob("long-doc_xyz789_00m01s-00m03s.mp4"))) == 1

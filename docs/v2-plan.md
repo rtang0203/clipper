@@ -13,6 +13,17 @@ v2 reuses v1's `download.py`, `media.py`, and `timestamps.py` for the final extr
 
 ---
 
+**Status:** all five stages work for YouTube via `clip find "query"`. Differences from the plan below:
+
+- Ranking uses search metadata only, not chapters or transcripts.
+- Previews are 240p HLS, and videos over 20 minutes are left out.
+- Frames go to Gemini individually with an index (at most 90 per search) instead of as stitched contact sheets.
+- The suggested shots are listed and you choose which to save.
+
+Other sources and `clips.json` are not built yet.
+
+---
+
 ## Pipeline Architecture (Cost-Controlled Funnel)
 
 Sending raw multi-minute videos straight to a vision model is slow and expensive. Instead, narrow candidates in four cheap stages:
@@ -72,7 +83,7 @@ Estimated cost per search:
 - **Frontier multimodal model** (e.g. Gemini Pro, Claude Sonnet, GPT-4o): **~$0.05 – $0.25**
 
 ### Cost guardrails to build in
-- Hard caps per run: `--max-videos` (default `4`), `--max-sheets` (default `8`), and a `--dry-run` mode that prints shortlisted videos + estimated token count before calling the vision model.
+- Hard caps per run: `--top` (default `5`), 90 frames per search, and a `--dry-run` mode that prints shortlisted videos before calling the vision model (built).
 - Optional local pre-filter (Phase 2b): run SigLIP / OpenCLIP locally on Apple Silicon to score sampled frames for free and only send the top 18–27 frames to the LLM for final taste/framing judgment.
 
 ---
@@ -81,16 +92,16 @@ Estimated cost per search:
 
 Keep v1 untouched (`./clip <url> ...` continues working directly) and add a `find` subcommand or separate entrypoint:
 
-- `clipper/search.py` — Source adapter protocol (`SearchResult`) + YouTube (`ytsearch`) and Pexels adapters.
-- `clipper/scenes.py` — `ffmpeg` scene-cut detection (`select='gt(scene,0.3)'`), frame extraction, and 3×3 contact-sheet stitching with burned-in `MM:SS` labels.
-- `clipper/judge.py` — Thin LLM client (structured JSON output) for stage-2 text ranking and stage-4 contact-sheet scoring.
-- `clipper/find.py` — Orchestrates the funnel, interactive review or auto-download, then hands chosen `(url, TimeRange)` pairs to v1's extraction pipeline.
+- `clipper/search.py` — `SearchResult` + YouTube search (built); Pexels search to add.
+- `clipper/scenes.py` — `ffmpeg` scene-cut detection and frame extraction (built).
+- `clipper/judge.py` — Thin Gemini client (structured JSON output) for video ranking and shot picking (built).
+- `clipper/find.py` — Orchestrates the funnel and hands chosen shots to v1's extraction pipeline (built).
 
 ---
 
 ## Decisions to Make Before Building v2
 
-1. **LLM provider:** Gemini API (cheap native video + vision via Flash) vs. OpenAI / Anthropic, or a provider-agnostic wrapper.
+1. **LLM provider:** Decided: Gemini Flash (`gemini-3.8-flash`), called directly with no provider wrapper.
 2. **Stock APIs:** Whether to wire in free Pexels/Pixabay API keys alongside YouTube search.
-3. **Selection UX:** Auto-download top N clips directly, or print contact sheets / ranked candidates and let you pick (`1,3,5`) before downloading full-res clips.
+3. **Selection UX:** Decided: list ranked shots and let you pick (`1,3,5`) before downloading full-res clips.
 4. **Clip metadata:** Whether to save a small `clips.json` log with source URL + timestamps for attribution and re-pulling later.

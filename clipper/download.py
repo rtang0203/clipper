@@ -8,12 +8,18 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 from clipper.timestamps import TimeRange
 
 # Videos at or under this duration are downloaded once and trimmed locally,
 # avoiding repeated requests (especially important for Instagram/TikTok rate limits).
 SHORT_VIDEO_THRESHOLD_SECONDS = 120.0
+
+# YouTube refuses some downloads at random with a 403, and asking again usually works.
+# For time ranges yt-dlp hides the 403 and only says that ffmpeg failed.
+DOWNLOAD_ATTEMPTS = 3
+_RETRYABLE_ERRORS = ("HTTP Error 403", "ffmpeg exited with code")
 
 
 class DownloadError(RuntimeError):
@@ -37,6 +43,8 @@ def _base_ytdlp_cmd(cookies_from_browser: str | None) -> list[str]:
         "yt_dlp",
         "--no-playlist",
         "--no-warnings",
+        "--js-runtimes",
+        "node",
     ]
     if cookies_from_browser:
         cmd.extend(["--cookies-from-browser", cookies_from_browser])
@@ -57,23 +65,22 @@ def _format_ytdlp_error(stderr: str, url: str, cookies_from_browser: str | None)
     return msg
 
 
-def fetch_metadata(url: str, *, cookies_from_browser: str | None = None) -> SourceMetadata:
-    """Fetch video metadata without downloading the media."""
-    cmd = [
-        *_base_ytdlp_cmd(cookies_from_browser),
-        "--dump-single-json",
-        "--skip-download",
-        url,
-    ]
+def run_ytdlp_json(target: str, *args: str, cookies_from_browser: str | None = None) -> dict[str, Any]:
+    """Return yt-dlp's JSON metadata for a URL or search term without downloading media."""
+    cmd = [*_base_ytdlp_cmd(cookies_from_browser), "--dump-single-json", *args, target]
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
-        raise DownloadError(_format_ytdlp_error(proc.stderr, url, cookies_from_browser))
+        raise DownloadError(_format_ytdlp_error(proc.stderr, target, cookies_from_browser))
 
     try:
-        data = json.loads(proc.stdout)
+        return json.loads(proc.stdout)
     except json.JSONDecodeError as exc:
         raise DownloadError(f"Could not parse yt-dlp metadata output: {exc}") from exc
 
+
+def fetch_metadata(url: str, *, cookies_from_browser: str | None = None) -> SourceMetadata:
+    """Fetch video metadata without downloading the media."""
+    data = run_ytdlp_json(url, "--skip-download", cookies_from_browser=cookies_from_browser)
     duration_raw = data.get("duration")
     duration = float(duration_raw) if isinstance(duration_raw, (int, float)) else None
 
@@ -97,26 +104,37 @@ def download_video(
     """Download a video (or a single time range) into `work_dir` and return the file path."""
     work_dir.mkdir(parents=True, exist_ok=True)
     stem = f"source_{time_range.to_filename_tag()}" if time_range else "source_full"
-    output_template = str(work_dir / f"{stem}.%(ext)s")
+    args = ["-f", "ba/b" if audio_only else "bv*+ba/b", "-S", "res,vcodec:h264,acodec:aac"]
+    if time_range is not None:
+        args.extend(["--download-sections", time_range.to_ytdlp_section()])
+        if not raw:
+            args.append("--force-keyframes-at-cuts")
+    return _run_download(url, work_dir, stem, args, cookies_from_browser)
 
+
+def download_preview(url: str, work_dir: Path, *, cookies_from_browser: str | None = None) -> Path:
+    """Download a small silent copy of a video for finding shots in."""
+    work_dir.mkdir(parents=True, exist_ok=True)
+    # YouTube often answers 403 for its direct low-resolution files; the HLS versions are reliable.
+    args = ["-f", "bv*/b", "-S", "res:240,proto:m3u8", "-N", "8"]
+    return _run_download(url, work_dir, "preview", args, cookies_from_browser)
+
+
+def _run_download(url: str, work_dir: Path, stem: str, args: list[str], cookies_from_browser: str | None) -> Path:
     cmd = [
         *_base_ytdlp_cmd(cookies_from_browser),
-        "-f",
-        "ba/b" if audio_only else "bv*+ba/b",
-        "-S",
-        "res,vcodec:h264,acodec:aac",
+        *args,
         "-o",
-        output_template,
+        str(work_dir / f"{stem}.%(ext)s"),
         "--print",
         "after_move:filepath",
+        url,
     ]
-    if time_range is not None:
-        cmd.extend(["--download-sections", time_range.to_ytdlp_section()])
-        if not raw:
-            cmd.append("--force-keyframes-at-cuts")
-
-    cmd.append(url)
     proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
+    for _ in range(DOWNLOAD_ATTEMPTS - 1):
+        if proc.returncode == 0 or not any(error in proc.stderr for error in _RETRYABLE_ERRORS):
+            break
+        proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
     if proc.returncode != 0:
         raise DownloadError(_format_ytdlp_error(proc.stderr, url, cookies_from_browser))
 
