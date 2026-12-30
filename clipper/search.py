@@ -9,7 +9,10 @@ from clipper.download import run_ytdlp_json
 
 @dataclass(frozen=True)
 class SearchResult:
-    """One candidate video. `description` is the short snippet YouTube shows in search results."""
+    """One candidate video. `description` is the short snippet YouTube shows in search results.
+
+    `resolution` and `preview_url` (a small copy of the video) are only known for stock footage.
+    """
 
     url: str
     title: str
@@ -17,6 +20,8 @@ class SearchResult:
     duration: float
     view_count: int | None
     description: str
+    resolution: str | None = None
+    preview_url: str | None = None
 
 
 def search_youtube(query: str, *, limit: int, cookies_from_browser: str | None = None) -> list[SearchResult]:

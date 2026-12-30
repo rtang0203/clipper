@@ -11,9 +11,11 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 from clipper import cli
-from clipper.download import DownloadError, download_preview
+from clipper.board import save_board
+from clipper.download import DownloadError, download_preview, slugify
 from clipper.judge import JudgeError, RankedShot, pick_shots, rank_results
 from clipper.media import MediaError, probe_media, require_ffmpeg
+from clipper.pexels import search_pexels
 from clipper.scenes import Shot, detect_cuts, extract_frame, split_shots
 from clipper.search import SearchResult, search_youtube
 from clipper.timestamps import TimeRange, format_timestamp, parse_range
@@ -45,16 +47,23 @@ def _clip_length(raw: str) -> tuple[float, float]:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="clip find",
-        description="Search YouTube for footage, get a list of suggested shots, and save the ones you pick.",
+        description="Search YouTube or Pexels for footage, get a list of suggested shots, and save the ones you pick.",
         epilog=(
             "Examples:\n"
             '  clip find "high fashion runway"\n'
             '  clip find "high fashion runway" --count 10 --duration 2-5\n'
-            '  clip find "high fashion runway" --dry-run'
+            '  clip find "high fashion runway" --dry-run\n'
+            '  clip find "silk fabric" --source pexels'
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("query", nargs="+", help="What to search for.")
+    parser.add_argument(
+        "--source",
+        choices=["youtube", "pexels"],
+        default="youtube",
+        help="Where to search: youtube (default), or pexels for free stock footage.",
+    )
     parser.add_argument("--count", type=_positive_int, default=5, help="Most shots to suggest (default: 5).")
     parser.add_argument(
         "--duration",
@@ -68,7 +77,7 @@ def build_parser() -> argparse.ArgumentParser:
         "--limit",
         type=_positive_int,
         default=20,
-        help="Number of videos to search for (default: 20). Live streams are left out of the results.",
+        help="Number of videos to search for (default: 20, at most 80 from Pexels). Live streams are left out.",
     )
     parser.add_argument(
         "--top",
@@ -85,7 +94,7 @@ def build_parser() -> argparse.ArgumentParser:
     listing.add_argument(
         "--no-rank",
         action="store_true",
-        help="List every search result in YouTube's order without calling Gemini.",
+        help="List every search result in its original order without calling Gemini.",
     )
     parser.add_argument(
         "--cookies",
@@ -101,6 +110,8 @@ def _format_result(index: int, result: SearchResult, reason: str | None = None) 
         details.append(result.channel)
     if result.view_count is not None:
         details.append(f"{result.view_count:,} views")
+    if result.resolution:
+        details.append(result.resolution)
     lines = [f"{index:>2}. {result.title}", f"    {' | '.join(details)}", f"    {result.url}"]
     if reason:
         lines.append(f"    {reason}")
@@ -114,11 +125,12 @@ def _format_range(time_range: TimeRange) -> str:
 
 def _format_shot(index: int, pick: RankedShot) -> str:
     result, time_range = pick.shot.result, pick.shot.time_range
-    return (
-        f"{index:>2}. {pick.reason}\n"
-        f"    {_format_range(time_range)} ({time_range.duration:.1f}s) | {result.title}\n"
-        f"    {result.url}&t={int(time_range.start)}s"
-    )
+    details = [f"{_format_range(time_range)} ({time_range.duration:.1f}s)", result.title]
+    if result.resolution:
+        details.append(result.resolution)
+    # Only YouTube links can open at a given moment.
+    moment = f"&t={int(time_range.start)}s" if "youtube.com/" in result.url else ""
+    return f"{index:>2}. {pick.reason}\n    {' | '.join(details)}\n    {result.url}{moment}"
 
 
 def _share_frames(available: Sequence[int], budget: int) -> list[int]:
@@ -147,7 +159,7 @@ def find_shots(
     def preview(job: tuple[SearchResult, Path]) -> tuple[Path, list[TimeRange]] | None:
         result, work_dir = job
         try:
-            path = download_preview(result.url, work_dir, cookies_from_browser=cookies_from_browser)
+            path = download_preview(result.preview_url or result.url, work_dir, cookies_from_browser=cookies_from_browser)
             duration = probe_media(path).duration or result.duration
             return path, split_shots(detect_cuts(path), duration, length=length)
         except (DownloadError, MediaError) as exc:
@@ -247,7 +259,10 @@ def main(argv: Sequence[str]) -> int:
 
 
 def _find(query: str, ns: argparse.Namespace) -> int:
-    results = search_youtube(query, limit=ns.limit, cookies_from_browser=ns.cookies)
+    if ns.source == "pexels":
+        results = search_pexels(query, limit=ns.limit)
+    else:
+        results = search_youtube(query, limit=ns.limit, cookies_from_browser=ns.cookies)
     if not results:
         print(f"No videos found for '{query}'.", file=sys.stderr)
         return 1
@@ -284,6 +299,9 @@ def _find(query: str, ns: argparse.Namespace) -> int:
         return 1
     for index, pick in enumerate(picks, start=1):
         print(_format_shot(index, pick))
+    board = ns.out / f"{slugify(query)}_board.jpg"
+    save_board([pick.shot.frame for pick in picks], board)
+    print(f"\nPictures of these clips: {board}")
 
     if not sys.stdin.isatty():
         return 0

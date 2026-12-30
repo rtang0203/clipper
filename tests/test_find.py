@@ -210,19 +210,22 @@ def test_find_saves_only_chosen_shots(
     assert "Enter numbers from 1 to 2, or all." in captured.err
     assert "&t=6s" in captured.out
 
-    saved = list(tmp_path.iterdir())
+    saved = list(tmp_path.glob("*.mp4"))
     assert [path.name for path in saved] == ["shots_a_00m06s_1-00m11s_9.mp4"]
     assert probe_media(saved[0]).duration == pytest.approx(5.8, abs=0.1)
 
 
-def test_find_only_lists_shots_when_not_interactive(
+def test_find_only_lists_and_pictures_shots_when_not_interactive(
     three_shot_video: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     _stub_pipeline(monkeypatch, three_shot_video, picks=[0])
     monkeypatch.setattr("sys.stdin.isatty", lambda: False, raising=False)
     assert cli.main(["find", "colors", "-o", str(tmp_path)]) == 0
-    assert "1. pick 0" in capsys.readouterr().out
-    assert list(tmp_path.iterdir()) == []
+    out = capsys.readouterr().out
+    board = tmp_path / "colors_board.jpg"
+    assert "1. pick 0" in out
+    assert str(board) in out
+    assert list(tmp_path.iterdir()) == [board]
 
 
 @pytest.mark.parametrize(
@@ -254,6 +257,7 @@ def test_share_frames_gives_unused_frames_to_longer_videos() -> None:
         ["runway", "--duration", "0-3"],
         ["runway", "--duration", "3-"],
         ["runway", "--dry-run", "--no-rank"],
+        ["runway", "--source", "vimeo"],
     ],
 )
 def test_find_rejects_bad_arguments(args: list[str]) -> None:

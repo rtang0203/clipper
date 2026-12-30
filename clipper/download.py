@@ -23,12 +23,12 @@ _RETRYABLE_ERRORS = ("HTTP Error 403", "ffmpeg exited with code")
 
 
 class DownloadError(RuntimeError):
-    """Raised when yt-dlp fails to inspect or download media."""
+    """Raised when a video can't be looked up or downloaded."""
 
 
 @dataclass(frozen=True)
 class SourceMetadata:
-    """Basic metadata returned by yt-dlp for a URL."""
+    """Basic metadata for a video URL."""
 
     video_id: str
     title: str

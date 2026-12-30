@@ -13,12 +13,13 @@ v2 reuses v1's `download.py`, `media.py`, and `timestamps.py` for the final extr
 
 ---
 
-**Status:** all five stages work for YouTube via `clip find "query"`. Differences from the plan below:
+**Status:** all five stages work for YouTube and Pexels via `clip find "query"`. Differences from the plan below:
 
 - Ranking uses search metadata only, not chapters or transcripts.
 - Previews are 240p HLS, and videos over 20 minutes are left out.
 - Frames go to Gemini individually with an index (at most 90 per search) instead of as stitched contact sheets.
-- The suggested shots are listed and you choose which to save.
+- The suggested shots are listed and pictured on one numbered board, and you choose which to save.
+- `--source` takes one source at a time. Saved Pexels clips are credited in `SOURCES.md`.
 
 Other sources and `clips.json` are not built yet.
 
@@ -92,7 +93,7 @@ Estimated cost per search:
 
 Keep v1 untouched (`./clip <url> ...` continues working directly) and add a `find` subcommand or separate entrypoint:
 
-- `clipper/search.py` — `SearchResult` + YouTube search (built); Pexels search to add.
+- `clipper/search.py` — `SearchResult` + YouTube search (built). Pexels is in `clipper/pexels.py` (built).
 - `clipper/scenes.py` — `ffmpeg` scene-cut detection and frame extraction (built).
 - `clipper/judge.py` — Thin Gemini client (structured JSON output) for video ranking and shot picking (built).
 - `clipper/find.py` — Orchestrates the funnel and hands chosen shots to v1's extraction pipeline (built).
@@ -102,6 +103,6 @@ Keep v1 untouched (`./clip <url> ...` continues working directly) and add a `fin
 ## Decisions to Make Before Building v2
 
 1. **LLM provider:** Decided: Gemini Flash (`gemini-3.8-flash`), called directly with no provider wrapper.
-2. **Stock APIs:** Whether to wire in free Pexels/Pixabay API keys alongside YouTube search.
+2. **Stock APIs:** Decided: Pexels, through its official API.
 3. **Selection UX:** Decided: list ranked shots and let you pick (`1,3,5`) before downloading full-res clips.
 4. **Clip metadata:** Whether to save a small `clips.json` log with source URL + timestamps for attribution and re-pulling later.

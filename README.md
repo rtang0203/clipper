@@ -1,6 +1,6 @@
 # clipper
 
-CLI tool for pulling and normalizing video clips from YouTube, TikTok, Instagram, X/Twitter, or local files into editor-ready footage.
+CLI tool for pulling and normalizing video clips from YouTube, TikTok, Instagram, X/Twitter, Pexels, or local files into editor-ready footage.
 
 ## Setup
 
@@ -40,7 +40,7 @@ By default, clips are saved into `./clips/` as constant-frame-rate H.264 + 48kHz
 
 ### Finding videos
 
-`clip find` searches YouTube, has Gemini look through the most promising videos, and lists the shots it suggests. Type the numbers you want and they are saved at full quality. Each suggestion links to that moment on YouTube so you can check it first. Videos over 20 minutes are left out.
+`clip find` searches YouTube, has Gemini look through the most promising videos, and lists the shots it suggests. It also saves one numbered picture of them all in the output folder, such as `clips/high-fashion-runway_board.jpg`. Type the numbers you want and they are saved at full quality. Each suggestion links to that moment on YouTube so you can check it first. Videos over 20 minutes are left out.
 
 It needs a [Gemini API key](https://aistudio.google.com/api-keys) in `.env`:
 
@@ -61,11 +61,33 @@ GEMINI_API_KEY=your-key
 # Only list the videos it would look through
 ./clip find "high fashion runway" --dry-run
 
-# Plain YouTube results, no API key needed
+# Plain YouTube results, no Gemini key needed
 ./clip find "high fashion runway" --no-rank
 ```
 
 Copy a URL from the results into `./clip <url> <range>` to pull a clip.
+
+### Stock footage
+
+Add `--source pexels` to search [Pexels](https://www.pexels.com) instead. Its videos are free to use in ads, within the [Pexels license](https://www.pexels.com/license/). YouTube videos belong to the people who made them, so keep those for practice and reference.
+
+It needs a [Pexels API key](https://www.pexels.com/api/) in `.env`, next to the Gemini one:
+
+```bash
+PEXELS_API_KEY=your-key
+```
+
+```bash
+./clip find "silk fabric" --source pexels
+
+# More to choose from
+./clip find "silk fabric" --source pexels --top 15 --count 12
+
+# Save part of a Pexels video you already know
+./clip https://www.pexels.com/video/silk-fabric-in-motion-111/ 0:02-0:06
+```
+
+Videos that fill a 1080x1920 edit without being enlarged come first: portrait ones, and landscape ones in 4K. Each saved clip gets a row in `SOURCES.md` in the output folder with its page link, creator and license.
 
 ## Verification
 

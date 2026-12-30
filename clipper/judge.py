@@ -9,18 +9,17 @@ import urllib.error
 import urllib.request
 from collections.abc import Sequence
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
 
+from clipper import ENV_FILE
 from clipper.scenes import Shot
 from clipper.search import SearchResult
 from clipper.timestamps import format_timestamp
 
 MODEL = "gemini-3.8-flash"
 _API_URL = f"https://generativelanguage.googleapis.com/v1beta/models/{MODEL}:generateContent"
-_ENV_FILE = Path(__file__).resolve().parent.parent / ".env"
 _TIMEOUT_SECONDS = 120
 
 _PICKS_SCHEMA = {
@@ -41,7 +40,7 @@ _PICKS_SCHEMA = {
 _RANK_PROMPT = """\
 A video editor wants short B-roll clips showing: {query}
 
-Below are YouTube search results as JSON. Choose up to {top} videos most likely to contain clean footage \
+Below are video search results as JSON. Choose up to {top} videos most likely to contain clean footage \
 of that subject, best first.
 
 Prefer videos where the subject is on screen for much of the runtime. Avoid videos that are probably talking \
@@ -127,10 +126,10 @@ def _valid_picks(answer: dict[str, Any], *, total: int, limit: int) -> list[tupl
 
 def generate_json(parts: Sequence[str | bytes], schema: dict[str, Any]) -> dict[str, Any]:
     """Send text and JPEG parts to Gemini and return its answer as JSON matching `schema`."""
-    load_dotenv(_ENV_FILE)
+    load_dotenv(ENV_FILE)
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
-        raise JudgeError(f"GEMINI_API_KEY is not set. Add it to {_ENV_FILE}.")
+        raise JudgeError(f"GEMINI_API_KEY is not set. Add it to {ENV_FILE}.")
 
     body = {
         "contents": [{"parts": [_encode_part(part) for part in parts]}],
